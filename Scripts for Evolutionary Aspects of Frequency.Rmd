@@ -2,11 +2,6 @@
 title: "CogLing"
 output: pdf_document
 date: "2026-02-20"
----
----
-title: "Grammaticalization"
-output: pdf_document
-date: "2025-05-28"
 author: "Nour Efrat-Kowalsky"
 ---
 
@@ -33,7 +28,7 @@ library(scales)
 First we load the data. Rates of change data come from Pagel et al. 2007.
 
 ```{r}
-pagel <- read_excel("PAGEL_ETAL_2007_Results(0002).xlsx", sheet = "Blad3") %>%
+pagel <- read_excel("PAGEL_ETAL_2007).xlsx", sheet = "Blad3") %>%
   as.data.frame() %>%
   select(Meaning, RATE_1000_Y, GRAMMATICALIZATION)
 ```
@@ -58,7 +53,7 @@ There is a statistically significant difference between groups (p= 0.03228). How
 # Research Question 2: Does the rate of change predict grammaticalization patterns by itself? (i.e. beyond its interaction with frequencies)
 Next we can add frequencies to the mix. We load, combine and clean the Pagel frequency data:
 ```{r}
-pagel2 <- read_excel("PAGEL_ETAL_2007_Results(0002).xlsx", sheet = "Blad1") %>%
+pagel2 <- read_excel("PAGEL_ETAL_2007.xlsx", sheet = "Blad1") %>%
   as.data.frame() %>%
   select(Meaning, Iconic, Rate, "English freq per million words", "Spanish freq per million words", "Russian freq per million words", "Greek freq per million words") %>%
   rename("English_freq" = "English freq per million words") %>%
