@@ -1,0 +1,404 @@
+---
+title: "CogLing"
+output: pdf_document
+date: "2026-02-20"
+---
+---
+title: "Grammaticalization"
+output: pdf_document
+date: "2025-05-28"
+author: "Nour Efrat-Kowalsky"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+```
+
+This document contains the script for the paper "Evolutionary Aspects of Frequency in the Indo-European Basic Lexicon", authors: Carling and Efrat-Kowalsky. 
+
+```{r}
+library(dplyr)
+library(readxl)
+library(readr)
+library(ggplot2)
+library(stringr)
+library(tidyr)
+#for the Sankey plots:
+library(networkD3)
+library(colorspace)    # For bright rainbow colors
+library(ggalluvial)
+library(scales)
+```
+
+First we load the data. Rates of change data come from Pagel et al. 2007.
+
+```{r}
+pagel <- read_excel("PAGEL_ETAL_2007_Results(0002).xlsx", sheet = "Blad3") %>%
+  as.data.frame() %>%
+  select(Meaning, RATE_1000_Y, GRAMMATICALIZATION)
+```
+
+#Research Question 1: Do words that grammaticalize change in a different rate to those that don't? 
+this model test the hypothesis that the rates of change is different between worrds that grammaticalize and those that don't.
+Null Hypothesis:
+The mean RATE_1000_Y is equal for the two levels of GRAMMATICALIZATION.
+In other words:
+$\beta_1 = 0$ — no effect of GRAMMATICALIZATION.
+Alternative Hypothesis:
+The mean RATE_1000_Y is different between the two groups.
+$\beta_1 \neq 0$ — GRAMMATICALIZATION has a significant effect.
+```{r, echo=FALSE}
+model_gram <- lm(RATE_1000_Y ~ GRAMMATICALIZATION, data = pagel)
+summary(model_gram)
+```
+
+There is a statistically significant difference between groups (p= 0.03228). However, the residuals are quite big, so we need to be cautious in the interpretation. More data is necessary to get a better model fit. 
+
+
+# Research Question 2: Does the rate of change predict grammaticalization patterns by itself? (i.e. beyond its interaction with frequencies)
+Next we can add frequencies to the mix. We load, combine and clean the Pagel frequency data:
+```{r}
+pagel2 <- read_excel("PAGEL_ETAL_2007_Results(0002).xlsx", sheet = "Blad1") %>%
+  as.data.frame() %>%
+  select(Meaning, Iconic, Rate, "English freq per million words", "Spanish freq per million words", "Russian freq per million words", "Greek freq per million words") %>%
+  rename("English_freq" = "English freq per million words") %>%
+  rename("Spanish_freq" = "Spanish freq per million words") %>%
+  rename("Russian_freq" = "Russian freq per million words") %>%
+  rename("Greek_freq" = "Greek freq per million words")
+
+pagel_data <- merge(pagel, pagel2, by = "Meaning") %>%
+  mutate(across(c(English_freq, Spanish_freq, Russian_freq, Greek_freq, Rate), as.numeric)) %>%
+  mutate(Iconic = factor(Iconic, levels = c(0, 1), labels = c("No", "Yes"))) %>%
+  mutate(GRAMMATICALIZATION = str_trim(GRAMMATICALIZATION),               # remove leading/trailing spaces - because the data isn't clean
+         GRAMMATICALIZATION = str_to_upper(GRAMMATICALIZATION),           # make all uppercase for consistency
+         Iconic = str_to_upper(Iconic),                                   # make all uppercase for consistency
+         across(c(GRAMMATICALIZATION, Iconic), ~ factor(., levels = c("NO", "YES")))) %>%
+  mutate(mean_freq = rowMeans(select(., English_freq, Spanish_freq, Russian_freq, Greek_freq))) #add frequency mean column
+```
+
+We can inspect whether the most frequent words are the same in all languages and whether they grammaticalize or not. There seems to be a pattern which is similar between the languages. 
+```{r, echo=FALSE}
+pagel_data %>% arrange(desc(mean_freq)) %>% head(5)
+pagel_data %>% arrange(desc(English_freq)) %>% head(5) # AND- Y, IN- Y, I- Y, HE- N, NOT- N
+pagel_data %>% arrange(desc(Spanish_freq)) %>% head(5) # AND -Y, AT- N, ONE- Y, IN- Y, NOT- N
+pagel_data %>% arrange(desc(Russian_freq)) %>% head(5) # AND- Y, IN- Y, NOT- N, HE- N, I- Y
+pagel_data %>% arrange(desc(Greek_freq)) %>% head(5) # AND- Y, WITH- N, ONE- Y, NOT- N, AT- N
+```
+
+Next we model the data with Grammaticalization as the dependent variable, and rates of change and mean frequencies of all 4 languages as the predictor variables. We use a generalized linear model (glm) for our binary data. 
+
+We build three models: 
+1. A model with only Rates as the predictor variable
+2. A model with only Frequency as the predictor variable
+3. A model with both Rates and Frequency as the predictor variables
+
+First we need to decide whether the model with an interaction term or without it fits best.
+```{r echo=FALSE, results='hide', message=FALSE, warning=FALSE}
+model_rate_freq <- glm(GRAMMATICALIZATION ~ RATE_1000_Y + mean_freq, data = pagel_data, family = binomial)
+model_rate_freq_inter <- glm(GRAMMATICALIZATION ~ RATE_1000_Y * mean_freq, data = pagel_data, family = binomial)
+#compare models with ANOVA
+anova(model_rate_freq, model_rate_freq_inter)
+#results:
+#Resid. Df Resid. Dev Df Deviance
+#1       197     201.56            
+#2       196     201.34  1  0.22062
+pchisq(0.22062, df = 1, lower.tail = FALSE) #This gives the p-value for whether the interaction term significantly improves model fit.
+
+```
+Since the interaction is not significant we will use a model without an interaction term.
+
+```{r}
+
+# Model with only rates
+model_rate <- glm(GRAMMATICALIZATION ~ RATE_1000_Y, data = pagel_data, family = binomial) #Does RATE_1000_Y predict the probability of GRAMMATICALIZATION?
+
+# Model with only frequency
+model_freq <- glm(GRAMMATICALIZATION ~ mean_freq, data = pagel_data, family = binomial)
+
+# Model with both rates and frequency
+model_rate_freq <- glm(GRAMMATICALIZATION ~ RATE_1000_Y + mean_freq, data = pagel_data, family = binomial)
+
+# Model predicting rates of change from frequency
+model_af <- lm(RATE_1000_Y ~ mean_freq, data = pagel_data)
+pear_rf <- cor.test(pagel_data$RATE_1000_Y, pagel_data$mean_freq, method = "pearson")
+
+
+```
+
+Let's plot the models:
+```{r}
+
+###frequency predicting rates model:###
+r_val <- round(pear_rf$estimate, 2)
+p_val <- signif(pear_rf$p.value, 3)
+label_af <- paste0("r = ", r_val, "\n", "p = ", p_val)
+
+# Create a sequence of mean_freq values
+newdata_rev <- data.frame(mean_freq = seq(min(pagel_data$mean_freq, na.rm = TRUE),
+                                          max(pagel_data$mean_freq, na.rm = TRUE),
+                                          length.out = 100))
+
+# Get predicted values and confidence intervals
+pred_rev <- predict(model_af, newdata = newdata_rev, interval = "confidence")
+
+# Combine with new data
+newdata_rev$fit <- pred_rev[, "fit"]
+newdata_rev$lwr <- pred_rev[, "lwr"]
+newdata_rev$upr <- pred_rev[, "upr"]
+
+# Extract p-value from your model
+#summary_af <- summary(model_af)
+#p_value_af <- summary_af$coefficients["mean_freq", "Pr(>|t|)"]
+#p_text_af <- paste0("p = ", signif(p_value, 3))
+# p = 0.0873 -- not significant. 
+
+# Plot
+ggplot(newdata_rev, aes(x = mean_freq, y = fit)) +
+  geom_line(color = "#BBDED6", size = 1.2) +
+  geom_ribbon(aes(ymin = lwr, ymax = upr), fill = "#BFD8B8", alpha = 0.15) +
+  labs(
+    title = "Predicted Rates of Change from Mean Frequency",
+    subtitle = "Linear regression with 95% confidence interval",
+    x = "Mean Frequency",
+    y = "Rates of Change per 1000 years"
+  ) +
+  annotate("text", 
+         x = 2500,     # change this to move horizontally
+         y = -0.75,    # change this to move vertically
+         label = label_af, 
+         hjust = 0,  # controls horizontal justification (0 = left, 1 = right)
+         size = 5, 
+         color = "black") + 
+  theme_minimal(base_size = 14)
+#ggsave("Rates_probability_frequency.png", width = 8, height = 6, dpi = 300)
+#interpretation: the r-value is not 0 but is quite small (r=-0.12). There is a negative correlation between frequency and rates of change, but it is small.  This is different to what is reported in Pagel et al. 2007 (English r=0.37; Spanish r=0.35; Russian r=0.41; Greek r=0.32). The p-value is not significant (p=0.0873), showing that the correlation between rates of change and frequency is not significant.
+
+###
+
+###rates of change model###
+#the effect of RATE_1000_Y on the predicted probability of GRAMMATICALIZATION
+# Step 1: Generate new data for prediction
+newdata <- data.frame(RATE_1000_Y = seq(min(pagel_data$RATE_1000_Y),
+                                        max(pagel_data$RATE_1000_Y),
+                                        length.out = 100))
+
+# Step 2: Predict probabilities
+newdata$predicted <- predict(model_rate, newdata, type = "response")
+
+# Predict with standard errors
+pred <- predict(model_rate, newdata, type = "link", se.fit = TRUE)
+
+# Transform to probability scale
+newdata$fit <- plogis(pred$fit)
+newdata$se <- pred$se.fit
+newdata$lower <- plogis(pred$fit - 1.96 * newdata$se)
+newdata$upper <- plogis(pred$fit + 1.96 * newdata$se)
+
+# Extract p-value from your model
+summary_model_r <- summary(model_rate)
+p_value_r <- summary_model_r$coefficients["RATE_1000_Y", "Pr(>|z|)"]
+p_text_r <- paste0("p = ", signif(p_value_r, 3))
+
+# Plot with ribbon
+ggplot(newdata, aes(x = RATE_1000_Y, y = fit)) +
+  geom_line(color = "#BFD8B8", size = 1.2) +
+  geom_ribbon(aes(ymin = lower, ymax = upper), fill = "#BBDED6", alpha = 0.15) +
+  labs(
+    title = "Predicted Probability of Grammaticalization",
+    subtitle = "Logistic regression with 95% confidence interval",
+    x = "Rate of Change per 1000 Years",
+    y = "Probability"
+  ) + 
+  annotate("text", 
+         x = 7,     # change this to move horizontally
+         y = 0.47,    # change this to move vertically
+         label = p_text_r, 
+         hjust = 0,  # controls horizontal justification (0 = left, 1 = right)
+         size = 5, 
+         color = "black") + 
+  theme_minimal(base_size = 14)
+#ggsave("Grammaticalization_probability_rates_of_change.png", width = 8, height = 6, dpi = 300)
+#interpretation: the p-value is significant (p=0.0346), we can therefore reject the null hypothesis that rates of change have no effect on grammaticalization. 
+
+
+### frequency model: ###
+# Step 1: Create new data across the range of mean_freq
+newdata_freq <- data.frame(mean_freq = seq(min(pagel_data$mean_freq, na.rm = TRUE),
+                                           max(pagel_data$mean_freq, na.rm = TRUE),
+                                           length.out = 100))
+
+# Step 2: Predict on the link scale and calculate confidence intervals
+pred_freq <- predict(model_freq, newdata_freq, type = "link", se.fit = TRUE)
+
+# Step 3: Convert to response scale (probabilities)
+newdata_freq$fit <- plogis(pred_freq$fit)
+newdata_freq$se <- pred_freq$se.fit
+newdata_freq$lower <- plogis(pred_freq$fit - 1.96 * newdata_freq$se)
+newdata_freq$upper <- plogis(pred_freq$fit + 1.96 * newdata_freq$se)
+
+# Extract p-value from your model
+summary_model_p <- summary(model_freq)
+p_value_p <- summary_model_p$coefficients["mean_freq", "Pr(>|z|)"]
+p_text_p <- paste0("p = ", signif(p_value_p, 3))
+
+# Step 4: Plot
+ggplot(newdata_freq, aes(x = mean_freq, y = fit)) +
+  geom_line(color = "#BFD8B8", size = 1.2) +
+  geom_ribbon(aes(ymin = lower, ymax = upper), fill = "#BBDED6", alpha = 0.15) +
+  labs(
+    title = "Predicted Probability of Grammaticalization",
+    subtitle = "Logistic regression on mean frequency (with 95% CI)",
+    x = "Mean Frequency",
+    y = "Probability"
+  ) +
+  annotate("text", 
+         x = 25100,     # change this to move horizontally
+         y = 0.31,    # change this to move vertically
+         label = p_text_p, 
+         hjust = 0,  # controls horizontal justification (0 = left, 1 = right)
+         size = 5, 
+         color = "black") +
+  theme_minimal(base_size = 14)
+#ggsave("Grammaticalization_probability_frequency.png", width = 8, height = 6, dpi = 300)
+#interpretation: the p-value is very small (p=0.0084). We can therefore say that there is a strong effect of frequency on grammaticalization.
+
+###Both in one model###
+#heat map: 
+# 1. Create a prediction grid over the range of both predictors
+rate_seq <- seq(min(pagel_data$RATE_1000_Y, na.rm = TRUE),
+                max(pagel_data$RATE_1000_Y, na.rm = TRUE), length.out = 100)
+
+freq_seq <- seq(min(pagel_data$mean_freq, na.rm = TRUE),
+                max(pagel_data$mean_freq, na.rm = TRUE), length.out = 100)
+
+grid <- expand.grid(RATE_1000_Y = rate_seq, mean_freq = freq_seq)
+
+# 2. Predict probabilities on the grid using the logistic model
+grid$predicted_prob <- predict(model_rate_freq, newdata = grid, type = "response")
+
+# 3. Plot heatmap of predicted probabilities with observed data overlay
+ggplot(grid, aes(x = RATE_1000_Y, y = mean_freq, fill = predicted_prob)) +
+  geom_tile() +
+  scale_fill_viridis_c(name = "Predicted\nProbability") +
+  geom_point(data = pagel_data, shape = 5, 
+             aes(x = RATE_1000_Y, y = mean_freq, color = as.factor(GRAMMATICALIZATION)),
+             inherit.aes = FALSE, size = 2, alpha = 0.5) +
+scale_color_manual(values = c("#A8DADC", "#F4A261"), name = "Grammaticalization") +
+  scale_fill_gradient(
+  low = "#FFF5E1",  # very light pastel pink
+  high = "#F7CAC9", # soft pastel blue
+  name = "Predicted\nProbability"
+) +
+  labs(
+    title = "Logistic Regression Model Predictions for Grammaticalization",
+    x = "Rates of Change",
+    y = "Freqquency"
+  ) +
+  theme_minimal()
+#ggsave("heatmap_frequency_and_rates.png", width = 8, height = 6, dpi = 300)
+
+#interpretation: the more red - the more likely a source word is to grammaticalize. We can see in this plot that the upper part is red throughout while the bottom is yellow throughout. That shows us that a frequent word (upper part) is more likely to grammaticalize, regardless of its rate of change (x-axis). But we can also see a small effect of rates of change on grammaticalization, as the bottom right corner is less red than the bottom left corner. 
+
+```
+
+Now we want to compare the models and see which one explains the grammaticalization data best. We'll use Akaike Information Criterion (AIC)
+```{r}
+AIC(model_rate_freq, model_rate, model_freq)
+```
+The more complex model with both rates and frequency explains the data best. But how much better is the complex model? We can check with Likelihood Ratio Test (LRT).
+
+```{r}
+anova_1 <- anova(model_rate, model_rate_freq, test = "Chisq")  
+anova_2 <- anova(model_freq, model_rate_freq, test = "Chisq")  
+anova_1
+anova_2
+```
+We see that adding Rates to the Frequency model does not significantly improve the fit (p=0.07763). Rates of change do not add enough explanatory value to Frequencies alone. 
+Adding Frequency to Rates model does significantly improve model fit (p=0.002403). That means that frequency alone can explain grammaticalization patterns, and rates of change don't really play a significant role. 
+
+This could be of course because as Pagel et al. 2007 found, frequency rates explain rates of change.
+
+Here we see that frequency also predicts grammaticalization - the more frequently used a word is in Indo-European, the more likely it is to grammaticalize and to have slower rates of change. These two conclusions seem contradictory. 
+
+```{r}
+#visualising the model comparison
+#Dot-and-whisker plot of coefficients (side-by-side models)
+##
+# Prepare data
+aic_df <- data.frame(
+  Model = c("model_rate", "model_freq", "model_rate_freq"),
+  AIC = c(AIC(model_rate), AIC(model_freq), AIC(model_rate_freq))
+)
+
+aic_df <- aic_df %>%
+  mutate(DeltaAIC = AIC - min(AIC))
+
+# Highlight the best model
+aic_df$Selected <- ifelse(aic_df$AIC == min(aic_df$AIC), "Selected", "Other")
+
+### Lollipop chart of AIC
+ggplot(aic_df, aes(x = reorder(Model, DeltaAIC), y = DeltaAIC)) +
+  geom_segment(aes(xend = Model, y = min(DeltaAIC) - 5, yend = DeltaAIC),
+               color = "plum1") +
+  geom_point(aes(color = Selected), size = 4) +
+  scale_color_manual(values = c("Selected" = "orchid4", "Other" = "plum3")) +
+  labs(
+    title = "Model Comparison: AIC Scores",
+    subtitle = "Best model: model_rate_freq",
+    x = NULL, y = "AIC"
+  ) +
+  theme_minimal() +
+  coord_flip() +
+  theme(legend.position = "none")
+#ggsave("AIC_model_comparison.png", width = 8, height = 6, dpi = 300)
+
+
+####  Both AIC and BIC ####
+# Prepare data with full AIC and BIC
+info_df <- data.frame(
+  Model = c("model_rate", "model_freq", "model_rate_freq"),
+  AIC = c(AIC(model_rate), AIC(model_freq), AIC(model_rate_freq)),
+  BIC = c(BIC(model_rate), BIC(model_freq), BIC(model_rate_freq))
+)
+
+# Calculate delta AIC and delta BIC (difference from best)
+info_df <- info_df %>%
+  mutate(
+    DeltaAIC = AIC - min(AIC),
+    DeltaBIC = BIC - min(BIC)
+  ) %>%
+  select(Model, DeltaAIC, DeltaBIC)
+
+# Reshape to long format for plotting
+info_df_long <- info_df %>%
+  pivot_longer(cols = c(DeltaAIC, DeltaBIC), names_to = "Metric", values_to = "Delta") %>%
+  mutate(
+    Metric = factor(Metric, levels = c("DeltaAIC", "DeltaBIC")),
+    Selected = ifelse(Delta == 0, "Selected", "Other")
+  )
+
+# Plot horizontal lollipop chart
+ggplot(info_df_long, aes(x = Delta, y = reorder(Model, Delta), color = Metric)) +
+  geom_segment(aes(xend = 0, yend = Model), color = "gray80") +
+  geom_point(size = 4, position = position_dodge(width = 0.6)) +
+  geom_text(aes(label = round(Delta, 2)),
+            position = position_dodge(width = 0.6),
+            hjust = -0.3, size = 3.5) +
+  geom_vline(xintercept = 2, linetype = "dashed", color = "gray40") +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.1))) +
+  scale_color_manual(values = c(DeltaAIC = "#1f77b4", DeltaBIC = "#ff7f0e"),
+                     labels = c("* Delta * AIC", "* Delta * BIC")) +
+  labs(
+    title = expression("Model Comparison: " * Delta * "AIC and " * Delta * "BIC"),
+    subtitle = expression("Lower delta indicates better model; dashed line at " * Delta == 2 * " is a support cutoff"),
+    x = expression("Delta Information Criterion (" * Delta * ")"),
+    y = "Model",
+    color = "Metric"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "top")
+```
+
+Based on AIC, the model including both rate and frequency (model_rate_freq) provided the best fit ($\Delta$AIC = 0), while BIC favored a simpler model using frequency alone (model_freq, $\Delta$BIC = 0). Given the small sample size and tolerance for model complexity, we prioritize AIC and select the full model for further analysis.
+It seems that Rates of change do add to the accuracy of the model, but not much. A larger dataset can settle this issue. 
+What is clear is that grammaticalization is highly tied to frequency. 
